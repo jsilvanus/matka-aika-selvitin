@@ -2,13 +2,19 @@
 
 Self-hosted **Valhalla** routing & isochrone service for **Finland** (OSM + GTFS public transit), fronted by **Traefik** (automatic Let's Encrypt HTTPS) and a lightweight **Bearer-token** `forwardAuth` sidecar.
 
-## Architecture
+## Architecture & Compose Stack Modes
 
-- **Traefik (`traefik:v3`)**: Terminates TLS on `:443` (with HTTP→HTTPS redirect on `:80`) and routes:
-  - `POST /isochrone` → `auth` (`forwardAuth`) → `valhalla:8002`
-  - `GET /status` → `valhalla:8002` (unauthenticated health check)
-- **Auth (`auth/server.py`)**: Minimal Python stdlib HTTP server validating `Authorization: Bearer <VALHALLA_BEARER_TOKEN>` using `hmac.compare_digest` (returns `401` if missing/invalid).
-- **Valhalla (`ghcr.io/gis-ops/docker-valhalla/valhalla:latest`)**: Bound to `127.0.0.1:8002` only, serving `auto`, `pedestrian`, `bicycle`, and `multimodal` (transit) tiles built from Geofabrik's `finland-latest.osm.pbf` and Finnish GTFS feeds.
+The stack supports two modes via `COMPOSE_PROFILES` in `.env` (so `docker compose up -d` and `scripts/update-valhalla.sh` work identically in both):
+
+1. **Nginx-only mode (`COMPOSE_PROFILES=` empty, default)**
+   - Runs only **`valhalla`** (`ghcr.io/gis-ops/docker-valhalla/valhalla:latest`) bound to `127.0.0.1:8002:8002`.
+   - Host **Nginx** terminates TLS and enforces Bearer-token auth on `/isochrone` using the example config in [nginx/valhalla.conf](nginx/valhalla.conf).
+
+2. **Traefik mode (`COMPOSE_PROFILES=traefik`)**
+   - Runs **Traefik (`traefik:v3`)** + **`auth`** ([auth/server.py](auth/server.py)) + **`valhalla`**.
+   - Traefik terminates TLS on `:443` (with HTTP→HTTPS redirect on `:80`) and routes:
+     - `POST /isochrone` → `auth` (`forwardAuth`, `hmac.compare_digest` on `Authorization: Bearer <token>`, returns `401` if invalid) → `valhalla:8002`
+     - `GET /status` → `valhalla:8002` (unauthenticated health check)
 
 ## Initial VPS Setup
 

@@ -2,6 +2,7 @@ services:
   traefik:
     image: traefik:v3
     container_name: valhalla-traefik
+    profiles: ["traefik"]
     restart: unless-stopped
     command:
       - "--providers.docker=true"
@@ -26,6 +27,7 @@ services:
   auth:
     image: python:3.12-alpine
     container_name: valhalla-auth
+    profiles: ["traefik"]
     restart: unless-stopped
     command: ["python", "-u", "/app/server.py"]
     environment:
