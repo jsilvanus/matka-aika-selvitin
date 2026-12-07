@@ -1,8 +1,17 @@
-# Valhalla data & generated tiles
+# Valhalla data, generated tiles & staging
 custom_files/
+custom_files.old/
+gtfs_feeds/
+gtfs_feeds.old/
+staging/
 valhalla_tiles/
 *.pbf
 *.tar
+.update.lock
+logs/
+
+# Traefik ACME state
+traefik/letsencrypt/
 
 # Environment & secrets
 .env
@@ -15,10 +24,6 @@ __pycache__/
 *.egg-info/
 .venv/
 venv/
-
-# Node
-node_modules/
-dist/
 
 # OS & Editors
 .DS_Store

@@ -1,0 +1,82 @@
+services:
+  traefik:
+    image: traefik:v3
+    container_name: valhalla-traefik
+    restart: unless-stopped
+    command:
+      - "--providers.docker=true"
+      - "--providers.docker.exposedbydefault=false"
+      - "--entrypoints.web.address=:80"
+      - "--entrypoints.web.http.redirections.entryPoint.to=websecure"
+      - "--entrypoints.web.http.redirections.entryPoint.scheme=https"
+      - "--entrypoints.websecure.address=:443"
+      - "--certificatesresolvers.letsencrypt.acme.httpchallenge=true"
+      - "--certificatesresolvers.letsencrypt.acme.httpchallenge.entrypoint=web"
+      - "--certificatesresolvers.letsencrypt.acme.email=${ACME_EMAIL}"
+      - "--certificatesresolvers.letsencrypt.acme.storage=/letsencrypt/acme.json"
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+      - ./traefik/letsencrypt:/letsencrypt
+    networks:
+      - valhalla-net
+
+  auth:
+    image: python:3.12-alpine
+    container_name: valhalla-auth
+    restart: unless-stopped
+    command: ["python", "-u", "/app/server.py"]
+    environment:
+      - VALHALLA_BEARER_TOKEN=${VALHALLA_BEARER_TOKEN}
+    volumes:
+      - ./auth/server.py:/app/server.py:ro
+    networks:
+      - valhalla-net
+
+  valhalla:
+    image: ghcr.io/gis-ops/docker-valhalla/valhalla:latest
+    container_name: valhalla
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:8002:8002"
+    environment:
+      - build_transit=True
+      - build_time_zones=True
+      - build_tar=True
+      - serve_tiles=True
+      - use_tiles_ignore_pbf=True
+    volumes:
+      - ./custom_files:/custom_files
+      - ./gtfs_feeds:/gtfs_feeds
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fsS http://localhost:8002/status || exit 1"]
+      interval: 30s
+      timeout: 5s
+      retries: 5
+      start_period: 30s
+    labels:
+      - "traefik.enable=true"
+      - "traefik.docker.network=valhalla-net"
+      # Authenticated /isochrone endpoint
+      - "traefik.http.routers.valhalla-isochrone.rule=Host(`${VALHALLA_DOMAIN}`) && Path(`/isochrone`)"
+      - "traefik.http.routers.valhalla-isochrone.entrypoints=websecure"
+      - "traefik.http.routers.valhalla-isochrone.tls.certresolver=letsencrypt"
+      - "traefik.http.routers.valhalla-isochrone.middlewares=valhalla-auth"
+      - "traefik.http.routers.valhalla-isochrone.service=valhalla-svc"
+      # Unauthenticated /status health check
+      - "traefik.http.routers.valhalla-status.rule=Host(`${VALHALLA_DOMAIN}`) && Path(`/status`)"
+      - "traefik.http.routers.valhalla-status.entrypoints=websecure"
+      - "traefik.http.routers.valhalla-status.tls.certresolver=letsencrypt"
+      - "traefik.http.routers.valhalla-status.service=valhalla-svc"
+      # ForwardAuth middleware
+      - "traefik.http.middlewares.valhalla-auth.forwardauth.address=http://auth:8080/verify"
+      # Valhalla backend service
+      - "traefik.http.services.valhalla-svc.loadbalancer.server.port=8002"
+    networks:
+      - valhalla-net
+
+networks:
+  valhalla-net:
+    name: valhalla-net
