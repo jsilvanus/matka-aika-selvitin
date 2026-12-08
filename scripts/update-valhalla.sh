@@ -22,7 +22,7 @@ if ! flock -n 9; then
   exit 0
 fi
 
-STAGING_DIR="$PROJECT_DIR/staging"
+STAGING_DIR="${STAGING_DIR:-$PROJECT_DIR/staging}"
 STAGING_CONTAINER="valhalla-staging"
 STAGING_PORT="8003"
 VALHALLA_IMAGE="ghcr.io/gis-ops/docker-valhalla/valhalla:latest"
@@ -84,13 +84,44 @@ case "$GTFS_PROVIDER" in
       curl -fsSL --retry 3 --retry-delay 5 \
         -H "digitransit-subscription-key: $DIGITRANSIT_SUBSCRIPTION_KEY" \
         -o "$zip_path" "$url"
-      mkdir -p "$feed_dir"
-      unzip -q -o "$zip_path" -d "$feed_dir"
-      if [ ! -f "$feed_dir/stops.txt" ]; then
-        echo "ERROR: stops.txt not found in $feed_dir" >&2
-        exit 1
+      extract_dir="$STAGING_DIR/downloads/extract_${idx}"
+      rm -rf "$extract_dir"
+      mkdir -p "$extract_dir"
+      # Skip the bundled OSM PBF (we download it separately) to save disk.
+      unzip -q -o "$zip_path" -d "$extract_dir" -x '*.pbf'
+      rm -f "$zip_path"
+      mapfile -t nested < <(find "$extract_dir" -type f -name '*-gtfs.zip' | sort)
+      if [ "${#nested[@]}" -gt 0 ]; then
+        # Digitransit router bundles (e.g. router-finland.zip) contain one
+        # GTFS zip per operator/region; unpack each into its own feed dir.
+        for nz in "${nested[@]}"; do
+          name="$(basename "$nz" -gtfs.zip)"
+          if [[ " ${DIGITRANSIT_EXCLUDE_FEEDS:-Viro} " == *" $name "* ]]; then
+            log "Skipping excluded feed: $name"
+            continue
+          fi
+          ndir="$STAGING_DIR/gtfs_feeds/$name"
+          mkdir -p "$ndir"
+          unzip -q -o "$nz" -d "$ndir"
+          if [ ! -f "$ndir/stops.txt" ]; then
+            echo "WARNING: stops.txt not found in $name, skipping it" >&2
+            rm -rf "$ndir"
+          fi
+        done
+      else
+        mkdir -p "$feed_dir"
+        cp -a "$extract_dir"/. "$feed_dir"/
+        if [ ! -f "$feed_dir/stops.txt" ]; then
+          echo "ERROR: stops.txt not found in $feed_dir" >&2
+          exit 1
+        fi
       fi
+      rm -rf "$extract_dir"
     done
+    if ! find "$STAGING_DIR/gtfs_feeds" -name stops.txt | grep -q .; then
+      echo "ERROR: no usable GTFS feeds extracted" >&2
+      exit 1
+    fi
     ;;
   *)
     echo "ERROR: Unsupported GTFS_PROVIDER '$GTFS_PROVIDER' (expected 'fintraffic' or 'digitransit')" >&2
