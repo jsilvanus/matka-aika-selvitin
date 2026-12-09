@@ -4,7 +4,7 @@ name: Daily map preview
 # (shown before map consent) and uploads it atomically to the web server.
 # Uses the same "kirkontapahtumat" environment secrets as finland-pmtiles.yml.
 # Variables (optional): PREVIEW_URL (default https://kirkontapahtumat.fi/test),
-#   PREVIEW_HIDE_SELECTORS, KT_TILES_DIR, KT_PORT.
+#   PREVIEW_HIDE_SELECTORS, KT_PORT.
 
 on:
   schedule:
@@ -57,7 +57,6 @@ jobs:
           KT_HOST: ${{ secrets.KT_HOST }}
           KT_USER: ${{ secrets.KT_USER }}
           PORT: ${{ vars.KT_PORT || '22' }}
-          DEST_DIR: ${{ vars.KT_TILES_DIR || '/home/kirkonta/public_html/tiles' }}
         run: |
           install -m 700 -d ~/.ssh
           printf '%s\n' "$SSH_KEY" > ~/.ssh/kt_key
@@ -68,8 +67,6 @@ jobs:
           else
             HOSTKEY_OPT="StrictHostKeyChecking=accept-new"
           fi
-          SSH="ssh -i $HOME/.ssh/kt_key -p $PORT -o $HOSTKEY_OPT -o BatchMode=yes"
-          $SSH "$KT_USER@$KT_HOST" "mkdir -p '$DEST_DIR'"
-          scp -i ~/.ssh/kt_key -P "$PORT" -o "$HOSTKEY_OPT" -o BatchMode=yes \
-            daily-map-preview.webp "$KT_USER@$KT_HOST:$DEST_DIR/daily-map-preview.webp.tmp"
-          $SSH "$KT_USER@$KT_HOST" "mv '$DEST_DIR/daily-map-preview.webp.tmp' '$DEST_DIR/daily-map-preview.webp'"
+          # rsync writes a temp file and renames it: atomic replace.
+          rsync -t -e "ssh -i $HOME/.ssh/kt_key -p $PORT -o $HOSTKEY_OPT -o BatchMode=yes" \
+            daily-map-preview.webp "$KT_USER@$KT_HOST:daily-map-preview.webp"

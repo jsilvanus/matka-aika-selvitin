@@ -6,11 +6,14 @@ name: Finland PMTiles
 # the Kirkon tapahtumat web server.
 #
 # Secrets in the "kirkontapahtumat" environment:
-#   KT_SSH_PRIVATE_KEY  key allowed to log in as KT_USER on KT_HOST
+#   KT_SSH_PRIVATE_KEY  upload-only key; on the web server its authorized_keys
+#                       line is restricted to the tiles directory:
+#     command="rrsync -wo /home/kirkonta/public_html/tiles",restrict ssh-ed25519 ...
 #   KT_HOST, KT_USER    e.g. kirkontapahtumat.fi / kirkonta
 #   KT_KNOWN_HOSTS      optional: output of `ssh-keyscan <host>`
-# Variables (optional): KT_TILES_DIR (default /home/kirkonta/public_html/tiles),
-#   PMTILES_MAXZOOM (default 15), KT_PORT (default 22)
+# Variables (optional): PMTILES_MAXZOOM (default 15), KT_PORT (default 22)
+# Paths are relative to the rrsync directory. rsync writes to a temp file and
+# renames it, so the live file is replaced atomically.
 
 on:
   schedule:
@@ -75,7 +78,6 @@ jobs:
           KT_HOST: ${{ secrets.KT_HOST }}
           KT_USER: ${{ secrets.KT_USER }}
           PORT: ${{ vars.KT_PORT || '22' }}
-          DEST_DIR: ${{ vars.KT_TILES_DIR || '/home/kirkonta/public_html/tiles' }}
         run: |
           install -m 700 -d ~/.ssh
           printf '%s\n' "$SSH_KEY" > ~/.ssh/kt_key
@@ -86,10 +88,8 @@ jobs:
           else
             HOSTKEY_OPT="StrictHostKeyChecking=accept-new"
           fi
-          SSH="ssh -i $HOME/.ssh/kt_key -p $PORT -o $HOSTKEY_OPT -o BatchMode=yes"
-          $SSH "$KT_USER@$KT_HOST" "mkdir -p '$DEST_DIR'"
-          rsync -t --partial -e "$SSH" finland.pmtiles "$KT_USER@$KT_HOST:$DEST_DIR/finland.pmtiles.tmp"
-          $SSH "$KT_USER@$KT_HOST" "mv '$DEST_DIR/finland.pmtiles.tmp' '$DEST_DIR/finland.pmtiles'"
+          rsync -t -e "ssh -i $HOME/.ssh/kt_key -p $PORT -o $HOSTKEY_OPT -o BatchMode=yes" \
+            finland.pmtiles "$KT_USER@$KT_HOST:finland.pmtiles"
 
       - name: Verify range requests
         if: github.event_name == 'schedule' || inputs.deploy
