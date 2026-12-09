@@ -55,6 +55,19 @@ Add:
 0 3 * * 0 /path/to/matka-aika-selvitin/scripts/update-valhalla.sh >> /path/to/matka-aika-selvitin/logs/update.log 2>&1
 ```
 
+## Building Tiles on GitHub Actions (for small servers)
+
+Building Finland with transit needs about 10 GB of RAM (peak ~9 GB with 2 threads) and 70–90 minutes, which a small VPS can't do. The workflow [`.github/workflows/build-tiles.yml`](.github/workflows/build-tiles.yml) runs [`scripts/build-tiles.sh`](scripts/build-tiles.sh) on a GitHub runner every Sunday at 01:00 UTC (or on demand from the Actions tab), copies the serving files to the server with rsync, and runs [`scripts/install-tiles.sh`](scripts/install-tiles.sh) there, which swaps them in and rolls back if Valhalla doesn't come up healthy. Use this instead of the cron job above.
+
+Set these repository secrets: `DIGITRANSIT_SUBSCRIPTION_KEY`, `DEPLOY_SSH_KEY`, `DEPLOY_HOST`, `DEPLOY_USER`, `DEPLOY_PATH` (this repo's checkout on the server) and `DEPLOY_KNOWN_HOSTS` (output of `ssh-keyscan <host>`). Set the repository variable `DEPLOY_PORT` if SSH isn't on port 22. The server's checkout must include `scripts/install-tiles.sh`.
+
+To install tiles built elsewhere by hand, copy `valhalla_tiles.tar`, `valhalla.json`, `admins.sqlite`, `timezones.sqlite` (and `default_speeds.json`) to a directory on the server and run `./scripts/install-tiles.sh <dir>`.
+
+Notes:
+- Tiles are built and served with `ghcr.io/valhalla/valhalla-scripted:3.9.3` (`VALHALLA_IMAGE`). Serve with the same version that built them. The older `gis-ops` image (Valhalla 3.5.1) crashes while connecting the Digitransit feeds.
+- [`scripts/fetch-gtfs.sh`](scripts/fetch-gtfs.sh) skips the `Viro` and `flixbus` feeds and removes stops outside Finland (e.g. Tallinn ferry terminals), since Valhalla can't connect stops that fall outside the OSM extract.
+- The `valhalla` service in `docker-compose.yml` is serve-only; it never builds tiles itself.
+
 ## Transitioning from Fintraffic to Digitransit v3
 
 When you are ready to switch GTFS feeds from Fintraffic (FINAP) to Digitransit Routing Data v3:
