@@ -40,7 +40,7 @@ jobs:
         env:
           PREVIEW_HIDE_SELECTORS: ${{ vars.PREVIEW_HIDE_SELECTORS }}
         run: |
-          node capture.mjs "${{ vars.PREVIEW_URL || 'https://kirkontapahtumat.fi/test' }}" preview.png
+          node capture.mjs "${{ vars.PREVIEW_URL || 'https://kirkontapahtumat.fi/test/' }}" preview.png
           cwebp -quiet -q 82 preview.png -o daily-map-preview.webp
           ls -lh daily-map-preview.webp
 

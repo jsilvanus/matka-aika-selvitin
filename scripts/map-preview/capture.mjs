@@ -3,7 +3,7 @@
 // Usage: node capture.mjs <url> <out.png>
 import { chromium } from 'playwright';
 
-const [url = 'https://kirkontapahtumat.fi/test', out = 'daily-map-preview.png'] =
+const [url = 'https://kirkontapahtumat.fi/test/', out = 'daily-map-preview.png'] =
   process.argv.slice(2);
 
 const consent = {
@@ -23,11 +23,16 @@ const context = await browser.newContext({
   timezoneId: 'Europe/Helsinki',
 });
 // Set consent before any page script runs, so Google Maps loads directly.
-await context.addInitScript((value) => {
+// Display preferences are per browser (kt_prefs_v1); the site default is
+// markerCenter "icon", so pin the look we want here. Override with
+// PREVIEW_PREFS='{"markerCenter":"icon"}' etc.
+const prefs = process.env.PREVIEW_PREFS || JSON.stringify({ markerCenter: 'count' });
+await context.addInitScript(([c, p]) => {
   try {
-    localStorage.setItem('kt_consent_v1', value);
+    localStorage.setItem('kt_consent_v1', c);
+    localStorage.setItem('kt_prefs_v1', p);
   } catch {}
-}, JSON.stringify(consent));
+}, [JSON.stringify(consent), prefs]);
 
 const page = await context.newPage();
 await page.goto(url, { waitUntil: 'networkidle', timeout: 60_000 });
