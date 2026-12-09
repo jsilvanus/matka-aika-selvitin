@@ -1,17 +1,20 @@
 name: Build Valhalla tiles
 
 # Builds Finland road + Digitransit transit tiles on a GitHub runner (the
-# serving VPS has too little RAM) and installs them on the server over SSH.
+# serving VPS has too little RAM) and uploads them to the server.
 #
-# Repository secrets:
+# The SSH key may only upload: on the server its authorized_keys line is
+#   command="/usr/bin/rrsync -wo /opt/matka/incoming-tiles",restrict ssh-ed25519 ...
+# so paths below are relative to /opt/matka/incoming-tiles. Each build goes
+# into tiles-<run id>/ with a READY marker written last; the systemd path unit
+# in deploy/systemd then runs scripts/install-incoming.sh on the server.
+#
+# Secrets in the "production" environment:
 #   DIGITRANSIT_SUBSCRIPTION_KEY  Digitransit API key
-#   DEPLOY_SSH_KEY                private key allowed to log in to the server
-#   DEPLOY_HOST                   server host name
-#   DEPLOY_USER                   SSH user
-#   DEPLOY_PATH                   path of this repo's checkout on the server
-#   DEPLOY_KNOWN_HOSTS            output of `ssh-keyscan <host>` (optional but recommended)
-# Repository variables (optional):
-#   DEPLOY_PORT                   SSH port (default 22)
+#   SSH_PRIVATE_KEY               upload-only key (see above)
+#   VM_HOST, VM_USER              server and SSH user
+#   DEPLOY_KNOWN_HOSTS            optional: output of `ssh-keyscan <host>`
+# Variables (optional): DEPLOY_PORT (default 22)
 
 on:
   schedule:
@@ -19,7 +22,7 @@ on:
   workflow_dispatch:
     inputs:
       deploy:
-        description: "Install the tiles on the server after building"
+        description: "Upload the tiles to the server after building"
         type: boolean
         default: true
 
@@ -30,6 +33,7 @@ concurrency:
 jobs:
   build:
     runs-on: ubuntu-latest
+    environment: production
     timeout-minutes: 300
     env:
       GTFS_PROVIDER: digitransit
@@ -63,16 +67,16 @@ jobs:
           ls -la "$OUT"
           echo "dir=$OUT" >> "$GITHUB_OUTPUT"
 
-      - name: Install on server
+      - name: Upload to server
         if: github.event_name == 'schedule' || inputs.deploy
         env:
-          SSH_KEY: ${{ secrets.DEPLOY_SSH_KEY }}
+          SSH_KEY: ${{ secrets.SSH_PRIVATE_KEY }}
           KNOWN_HOSTS: ${{ secrets.DEPLOY_KNOWN_HOSTS }}
-          HOST: ${{ secrets.DEPLOY_HOST }}
-          DEPLOY_USER: ${{ secrets.DEPLOY_USER }}
-          DEPLOY_PATH: ${{ secrets.DEPLOY_PATH }}
+          VM_HOST: ${{ secrets.VM_HOST }}
+          VM_USER: ${{ secrets.VM_USER }}
           PORT: ${{ vars.DEPLOY_PORT || '22' }}
           SRC: ${{ steps.package.outputs.dir }}
+          DEST: tiles-${{ github.run_id }}
         run: |
           install -m 700 -d ~/.ssh
           printf '%s\n' "$SSH_KEY" > ~/.ssh/deploy_key
@@ -83,11 +87,12 @@ jobs:
           else
             HOSTKEY_OPT="StrictHostKeyChecking=accept-new"
           fi
-          SSH="ssh -i $HOME/.ssh/deploy_key -p $PORT -o $HOSTKEY_OPT"
-          INCOMING="$DEPLOY_PATH/incoming-tiles"
-          $SSH "$DEPLOY_USER@$HOST" "rm -rf '$INCOMING' && mkdir -p '$INCOMING'"
-          rsync -a --partial -e "$SSH" "$SRC"/ "$DEPLOY_USER@$HOST:$INCOMING/"
-          $SSH "$DEPLOY_USER@$HOST" "cd '$DEPLOY_PATH' && ./scripts/install-tiles.sh '$INCOMING' && rm -rf '$INCOMING'"
+          RSH="ssh -i $HOME/.ssh/deploy_key -p $PORT -o $HOSTKEY_OPT -o BatchMode=yes"
+          rsync -rt --partial -e "$RSH" "$SRC"/ "$VM_USER@$VM_HOST:$DEST/"
+          # The marker goes last so the server never installs a partial upload.
+          touch "$RUNNER_TEMP/READY"
+          rsync -t -e "$RSH" "$RUNNER_TEMP/READY" "$VM_USER@$VM_HOST:$DEST/READY"
+          echo "Uploaded to incoming-tiles/$DEST; the server installs it on its own."
 
       - name: Upload tiles as artifact (manual runs without deploy)
         if: github.event_name == 'workflow_dispatch' && !inputs.deploy

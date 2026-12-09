@@ -57,9 +57,21 @@ Add:
 
 ## Building Tiles on GitHub Actions (for small servers)
 
-Building Finland with transit needs about 10 GB of RAM (peak ~9 GB with 2 threads) and 70–90 minutes, which a small VPS can't do. The workflow [`.github/workflows/build-tiles.yml`](.github/workflows/build-tiles.yml) runs [`scripts/build-tiles.sh`](scripts/build-tiles.sh) on a GitHub runner every Sunday at 01:00 UTC (or on demand from the Actions tab), copies the serving files to the server with rsync, and runs [`scripts/install-tiles.sh`](scripts/install-tiles.sh) there, which swaps them in and rolls back if Valhalla doesn't come up healthy. Use this instead of the cron job above.
+Building Finland with transit needs about 10 GB of RAM (peak ~9 GB with 2 threads) and 70–90 minutes, which a small VPS can't do. The workflow [`.github/workflows/build-tiles.yml`](.github/workflows/build-tiles.yml) runs [`scripts/build-tiles.sh`](scripts/build-tiles.sh) on a GitHub runner every Sunday at 01:00 UTC (or on demand from the Actions tab), and uploads the serving files with rsync into `/opt/matka/incoming-tiles/tiles-<run id>/`, writing a `READY` marker last. Use this instead of the cron job above.
 
-Set these repository secrets: `DIGITRANSIT_SUBSCRIPTION_KEY`, `DEPLOY_SSH_KEY`, `DEPLOY_HOST`, `DEPLOY_USER`, `DEPLOY_PATH` (this repo's checkout on the server) and `DEPLOY_KNOWN_HOSTS` (output of `ssh-keyscan <host>`). Set the repository variable `DEPLOY_PORT` if SSH isn't on port 22. The server's checkout must include `scripts/install-tiles.sh`.
+The SSH key can only upload. Its `authorized_keys` line on the server is:
+```
+command="/usr/bin/rrsync -wo /opt/matka/incoming-tiles",restrict ssh-ed25519 AAAA... github-tiles
+```
+On the server, the systemd path unit in [`deploy/systemd`](deploy/systemd) notices the `READY` marker and runs [`scripts/install-incoming.sh`](scripts/install-incoming.sh), which calls [`scripts/install-tiles.sh`](scripts/install-tiles.sh) to swap the tiles in (rolling back if Valhalla doesn't come up healthy) and removes the upload. Install the units once:
+```bash
+sudo cp deploy/systemd/matka-tiles.* /etc/systemd/system/
+sudo systemctl daemon-reload
+sudo systemctl enable --now matka-tiles.path
+```
+The units assume the checkout is at `/home/deploy/deploy/matka-aika-selvitin` and runs as user `deploy` (which needs Docker access and write access to `/opt/matka/incoming-tiles`); edit them if yours differ.
+
+Secrets live in the `production` environment: `DIGITRANSIT_SUBSCRIPTION_KEY`, `SSH_PRIVATE_KEY`, `VM_HOST`, `VM_USER`, and optionally `DEPLOY_KNOWN_HOSTS` (output of `ssh-keyscan <host>`; without it the host key is accepted on first connect). Set the variable `DEPLOY_PORT` if SSH isn't on port 22.
 
 To install tiles built elsewhere by hand, copy `valhalla_tiles.tar`, `valhalla.json`, `admins.sqlite`, `timezones.sqlite` (and `default_speeds.json`) to a directory on the server and run `./scripts/install-tiles.sh <dir>`.
 
