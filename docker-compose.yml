@@ -38,20 +38,23 @@ services:
       - valhalla-net
 
   valhalla:
-    image: ghcr.io/gis-ops/docker-valhalla/valhalla:latest
+    # Tiles are built off-server (valhalla-scripted, Valhalla 3.9.x) and copied
+    # into ./custom_files; this container only serves them.
+    image: ghcr.io/valhalla/valhalla-scripted:latest
     container_name: valhalla
     restart: unless-stopped
     ports:
       - "127.0.0.1:8002:8002"
     environment:
-      - build_transit=True
-      - build_time_zones=True
-      - build_tar=True
       - serve_tiles=True
       - use_tiles_ignore_pbf=True
+      - build_tar=False
+      - force_rebuild=False
+      - build_admins=False
+      - build_time_zones=False
+      - build_transit=False
     volumes:
       - ./custom_files:/custom_files
-      - ./gtfs_feeds:/gtfs_feeds
     healthcheck:
       test: ["CMD-SHELL", "curl -fsS http://localhost:8002/status || exit 1"]
       interval: 30s
