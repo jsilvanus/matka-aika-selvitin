@@ -1,0 +1,9 @@
+[Unit]
+Description=Watch for Valhalla tile uploads from GitHub Actions
+
+[Path]
+PathExistsGlob=/opt/matka/incoming-tiles/tiles-*/READY
+Unit=matka-tiles.service
+
+[Install]
+WantedBy=multi-user.target
