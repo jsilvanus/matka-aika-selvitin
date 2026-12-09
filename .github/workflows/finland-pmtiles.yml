@@ -1,0 +1,99 @@
+name: Finland PMTiles
+
+# Cuts a Finland basemap (Protomaps schema, for @protomaps/basemaps in
+# MapLibre) out of the latest daily Protomaps planet build with HTTP range
+# requests, so nothing heavy runs on the VPS, and uploads it atomically to
+# the Kirkon tapahtumat web server.
+#
+# Secrets in the "kirkontapahtumat" environment:
+#   KT_SSH_PRIVATE_KEY  key allowed to log in as KT_USER on KT_HOST
+#   KT_HOST, KT_USER    e.g. kirkontapahtumat.fi / kirkonta
+#   KT_KNOWN_HOSTS      optional: output of `ssh-keyscan <host>`
+# Variables (optional): KT_TILES_DIR (default /home/kirkonta/public_html/tiles),
+#   PMTILES_MAXZOOM (default 15), KT_PORT (default 22)
+
+on:
+  schedule:
+    - cron: "0 2 * * 1" # Mondays 02:00 UTC
+  workflow_dispatch:
+    inputs:
+      deploy:
+        description: "Upload finland.pmtiles to the web server"
+        type: boolean
+        default: true
+
+concurrency:
+  group: finland-pmtiles
+  cancel-in-progress: false
+
+jobs:
+  pmtiles:
+    runs-on: ubuntu-latest
+    environment: kirkontapahtumat
+    timeout-minutes: 90
+    env:
+      # Finland incl. Åland, with a small margin.
+      BBOX: "19.0,59.4,31.7,70.2"
+      MAXZOOM: ${{ vars.PMTILES_MAXZOOM || '15' }}
+    steps:
+      - name: Install pmtiles CLI
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release download -R protomaps/go-pmtiles -p '*Linux_x86_64.tar.gz' -O pmtiles.tgz
+          tar xzf pmtiles.tgz pmtiles
+          sudo install pmtiles /usr/local/bin/pmtiles
+          pmtiles version || true
+
+      - name: Find latest planet build
+        id: planet
+        run: |
+          for i in 0 1 2 3 4 5 6 7; do
+            d=$(date -u -d "-$i day" +%Y%m%d)
+            url="https://build.protomaps.com/$d.pmtiles"
+            if curl -fsSI "$url" >/dev/null; then
+              echo "url=$url" >> "$GITHUB_OUTPUT"
+              echo "Using $url"
+              exit 0
+            fi
+          done
+          echo "No planet build found in the last 8 days" >&2
+          exit 1
+
+      - name: Extract Finland
+        run: |
+          pmtiles extract "${{ steps.planet.outputs.url }}" finland.pmtiles \
+            --bbox="$BBOX" --maxzoom="$MAXZOOM"
+          pmtiles show finland.pmtiles | head -30
+          ls -lh finland.pmtiles
+
+      - name: Upload to web server
+        if: github.event_name == 'schedule' || inputs.deploy
+        env:
+          SSH_KEY: ${{ secrets.KT_SSH_PRIVATE_KEY }}
+          KNOWN_HOSTS: ${{ secrets.KT_KNOWN_HOSTS }}
+          KT_HOST: ${{ secrets.KT_HOST }}
+          KT_USER: ${{ secrets.KT_USER }}
+          PORT: ${{ vars.KT_PORT || '22' }}
+          DEST_DIR: ${{ vars.KT_TILES_DIR || '/home/kirkonta/public_html/tiles' }}
+        run: |
+          install -m 700 -d ~/.ssh
+          printf '%s\n' "$SSH_KEY" > ~/.ssh/kt_key
+          chmod 600 ~/.ssh/kt_key
+          if [ -n "$KNOWN_HOSTS" ]; then
+            printf '%s\n' "$KNOWN_HOSTS" > ~/.ssh/known_hosts
+            HOSTKEY_OPT="StrictHostKeyChecking=yes"
+          else
+            HOSTKEY_OPT="StrictHostKeyChecking=accept-new"
+          fi
+          SSH="ssh -i $HOME/.ssh/kt_key -p $PORT -o $HOSTKEY_OPT -o BatchMode=yes"
+          $SSH "$KT_USER@$KT_HOST" "mkdir -p '$DEST_DIR'"
+          rsync -t --partial -e "$SSH" finland.pmtiles "$KT_USER@$KT_HOST:$DEST_DIR/finland.pmtiles.tmp"
+          $SSH "$KT_USER@$KT_HOST" "mv '$DEST_DIR/finland.pmtiles.tmp' '$DEST_DIR/finland.pmtiles'"
+
+      - name: Verify range requests
+        if: github.event_name == 'schedule' || inputs.deploy
+        run: |
+          code=$(curl -s -o /dev/null -w '%{http_code}' -r 0-99 https://kirkontapahtumat.fi/tiles/finland.pmtiles)
+          echo "Range request returned $code"
+          [ "$code" = "206" ]
